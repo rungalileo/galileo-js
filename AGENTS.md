@@ -159,6 +159,10 @@ try {
 - Keep backward compatibility for legacy clients (GalileoEvaluate\*). Prefer simple, focused functions.
 - **Semantic release:** Commit format drives version—`fix:`, `feat:`, etc. → patch/minor; `BREAKING CHANGE:` → major. Follow convention for PRs.
 
+## Releases
+
+Dispatch **Package Release** from `main` and wait for approval of the `release` environment. The same approval applies when **Release with E2E Gate** dispatches it. For recovery, use **Publish** from `main` to publish the version already in `package.json`. Both workflows require separate npm Trusted Publisher connections for `galileo` bound to the `release` environment.
+
 ## `galileo-generated` Dependency
 
 `galileo-generated` is the auto-generated OpenAPI client for the Galileo backend. It exposes four things the SDK consumes — know what lives where, then grep for the import when you need specifics:
