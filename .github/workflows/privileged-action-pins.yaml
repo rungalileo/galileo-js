@@ -1,0 +1,35 @@
+name: Privileged Action Pins
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/release.yaml
+      - .github/workflows/privileged-action-pins.yaml
+
+permissions:
+  contents: read
+
+jobs:
+  action-pins:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Require full commit SHAs for external actions
+        run: |
+          ruby -ryaml - .github/workflows/release.yaml .github/workflows/privileged-action-pins.yaml <<'RUBY'
+          invalid = ARGV.flat_map do |path|
+            jobs = YAML.safe_load(File.read(path), aliases: true).fetch('jobs')
+            jobs.flat_map do |name, job|
+              refs = [job['uses'], *job.fetch('steps', []).map { |step| step['uses'] }].compact
+              refs.map do |ref|
+                next if ref.start_with?('./', 'rungalileo/')
+                next if ref.match?(%r{\A[^@]+@[0-9a-f]{40}\z})
+
+                "#{path} job #{name} uses an unpinned action: #{ref}"
+              end
+            end.compact
+          end
+          abort invalid.join("\n") unless invalid.empty?
+          RUBY
