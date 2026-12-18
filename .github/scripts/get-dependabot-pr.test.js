@@ -1,5 +1,4 @@
 const assert = require('node:assert/strict');
-const test = require('node:test');
 const getDependabotPr = require('./get-dependabot-pr');
 
 function dependencyPull(number, changedFiles, user = 'dependabot[bot]') {
