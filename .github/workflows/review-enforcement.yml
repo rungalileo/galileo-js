@@ -113,7 +113,7 @@ jobs:
           github-token: ${{ secrets.GALILEO_AUTOMATION_GITHUB_TOKEN }}
           script: |
             const getDependabotPr = require('./.github/scripts/get-dependabot-pr.js');
-            const result = await getDependabotPr({ github, context, core });
+            const result = await getDependabotPr({ github, context, core, skipWorkflowChanges: true });
             if (!result) {
               core.info('No open Dependabot PR found - skipping auto-merge.');
               return;
