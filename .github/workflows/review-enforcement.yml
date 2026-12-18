@@ -17,7 +17,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Enforce review policy
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         with:
           script: |
             const pr = context.payload.pull_request;
@@ -106,14 +106,20 @@ jobs:
       contents: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Auto-approve and merge Dependabot PRs
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         with:
           github-token: ${{ secrets.GALILEO_AUTOMATION_GITHUB_TOKEN }}
           script: |
             const getDependabotPr = require('./.github/scripts/get-dependabot-pr.js');
-            const result = await getDependabotPr({ github, context, core });
+            const requestTeamReviewer = require('./.github/scripts/request-team-reviewer.js');
+            const result = await getDependabotPr({
+              github, context, core,
+              requestWorkflowReview: (prNumber) => requestTeamReviewer({
+                github, context, core, prNumber, teamSlug: 'ui'
+              })
+            });
             if (!result) {
               core.info('No open Dependabot PR found - skipping auto-merge.');
               return;
@@ -217,9 +223,9 @@ jobs:
       pull-requests: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Request review from random team member on CI failure
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         with:
           github-token: ${{ secrets.GALILEO_AUTOMATION_GITHUB_TOKEN }}
           script: |

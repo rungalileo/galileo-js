@@ -15,12 +15,12 @@ jobs:
     steps:
       # Checkout both this repo, and the docs official repo
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: ./galileo-js
 
       - name: Check out Docs repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: rungalileo/docs-official
           path: ./docs-official
