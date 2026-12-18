@@ -7,14 +7,14 @@
  * @param {object} options.github - The octokit github client
  * @param {object} options.context - The actions context
  * @param {object} options.core - The actions core toolkit
- * @param {boolean} [options.skipWorkflowChanges=false] - Exclude changes that require human review
+ * @param {(prNumber: number) => Promise<void>} [options.requestWorkflowReview] - Route workflow changes to a reviewer
  * @returns {Promise<{prNumber: number, pr: object} | null>}
  */
 module.exports = async function getDependabotPr({
   github,
   context,
   core,
-  skipWorkflowChanges = false
+  requestWorkflowReview
 }) {
   const workflowRun = context.payload.workflow_run;
   const prs = workflowRun.pull_requests || [];
@@ -32,7 +32,7 @@ module.exports = async function getDependabotPr({
     });
     if (pr.user?.login !== 'dependabot[bot]' || pr.state !== 'open') continue;
 
-    if (skipWorkflowChanges) {
+    if (requestWorkflowReview) {
       const files = await github.paginate(github.rest.pulls.listFiles, {
         owner: context.repo.owner,
         repo: context.repo.repo,
@@ -50,6 +50,7 @@ module.exports = async function getDependabotPr({
         core.info(
           `PR #${candidate.number} requires manual review - skipping auto-merge.`
         );
+        await requestWorkflowReview(candidate.number);
         continue;
       }
     }
