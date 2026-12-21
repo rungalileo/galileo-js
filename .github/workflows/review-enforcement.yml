@@ -133,9 +133,9 @@ jobs:
             const commitCheck = await checkDependabotCommits({ github, context, pr });
             if (!commitCheck.ok) {
               core.info(`PR #${prNumber}: ${commitCheck.reason} - skipping auto-merge.`);
-              // When the current head has a foreign commit, turn off auto-merge an
-              // earlier run armed: GitHub keeps it armed across pushes. A stale run
-              // leaves it to the run for the new head.
+              // When the current head has a foreign commit, turn off auto-merge armed
+              // before this job stopped arming it, or by a person: GitHub keeps it
+              // armed across pushes. A stale run leaves it to the run for the new head.
               if (commitCheck.disarm) {
                 await checkDependabotCommits.disableAutoMerge({ github, context, core, pr });
               }
@@ -191,9 +191,12 @@ jobs:
               return;
             }
 
-            // If PR is in clean status, merge directly; otherwise enable auto-merge to wait for checks
+            // Dependabot PRs are merged only directly, pinned to the checked head,
+            // never through auto-merge. Armed auto-merge stays armed across a later
+            // push by someone else, and the automation account that would arm it is
+            // exempt from the ruleset that dismisses approvals on push (SAO-22184).
             if (mergeablePr.mergeable_state === 'clean') {
-              core.info(`PR #${prNumber} is in clean status - merging directly.`);
+              core.info(`PR #${prNumber} is in ${mergeablePr.mergeable_state} status - merging directly.`);
               await github.rest.pulls.merge({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
@@ -203,33 +206,9 @@ jobs:
               });
               core.info(`Merged PR #${prNumber}`);
             } else {
-              core.info(`PR #${prNumber} is in ${mergeablePr.mergeable_state} status - enabling auto-merge.`);
-              try {
-                await github.graphql(`
-                  mutation($pullRequestId: ID!, $expectedHeadOid: GitObjectID!) {
-                    enablePullRequestAutoMerge(input: { pullRequestId: $pullRequestId, mergeMethod: SQUASH, expectedHeadOid: $expectedHeadOid }) {
-                      clientMutationId
-                    }
-                  }
-                `, { pullRequestId: mergeablePr.node_id, expectedHeadOid: pr.head.sha });
-                core.info(`Auto-merge enabled for PR #${prNumber}`);
-              } catch (error) {
-                if (error.message?.includes('already enabled')) {
-                  core.info(`Auto-merge already enabled for PR #${prNumber} - skipping.`);
-                } else if (error.message?.includes('in clean status')) {
-                  core.info(`PR #${prNumber} became clean during processing - merging directly.`);
-                  await github.rest.pulls.merge({
-                    owner: context.repo.owner,
-                    repo: context.repo.repo,
-                    pull_number: prNumber,
-                    sha: pr.head.sha,
-                    merge_method: 'squash'
-                  });
-                  core.info(`Merged PR #${prNumber}`);
-                } else {
-                  throw error;
-                }
-              }
+              core.info(`PR #${prNumber} is in ${mergeablePr.mergeable_state} status - not merging now, requesting human review.`);
+              const requestProductReviewer = require('./.github/scripts/request-team-reviewer.js');
+              await requestProductReviewer({ github, context, core, prNumber, teamSlug: 'ui' });
             }
 
   dependabot-ci-failure:
