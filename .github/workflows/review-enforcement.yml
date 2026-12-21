@@ -126,6 +126,16 @@ jobs:
             }
             const { prNumber, pr } = result;
 
+            // The PR opener alone proves nothing: anyone with write access can
+            // push to a dependabot/* branch. Only merge when every commit is a
+            // GitHub-signed Dependabot commit (SAO-22184).
+            const checkDependabotCommits = require('./.github/scripts/check-dependabot-commits.js');
+            const commitCheck = await checkDependabotCommits({ github, context, pr });
+            if (!commitCheck.ok) {
+              core.info(`PR #${prNumber}: ${commitCheck.reason} - skipping auto-merge.`);
+              return;
+            }
+
             core.info(`Dependabot PR #${prNumber} CI passed - auto-approving and merging.`);
 
             // Check for existing approval to keep this idempotent
@@ -146,6 +156,7 @@ jobs:
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 pull_number: prNumber,
+                commit_id: pr.head.sha,
                 event: 'APPROVE',
                 body: 'Auto-approved: Dependabot PR with passing CI.'
               });
@@ -181,6 +192,7 @@ jobs:
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 pull_number: prNumber,
+                sha: pr.head.sha,
                 merge_method: 'squash'
               });
               core.info(`Merged PR #${prNumber}`);
@@ -188,12 +200,12 @@ jobs:
               core.info(`PR #${prNumber} is in ${mergeablePr.mergeable_state} status - enabling auto-merge.`);
               try {
                 await github.graphql(`
-                  mutation($pullRequestId: ID!) {
-                    enablePullRequestAutoMerge(input: { pullRequestId: $pullRequestId, mergeMethod: SQUASH }) {
+                  mutation($pullRequestId: ID!, $expectedHeadOid: GitObjectID!) {
+                    enablePullRequestAutoMerge(input: { pullRequestId: $pullRequestId, mergeMethod: SQUASH, expectedHeadOid: $expectedHeadOid }) {
                       clientMutationId
                     }
                   }
-                `, { pullRequestId: mergeablePr.node_id });
+                `, { pullRequestId: mergeablePr.node_id, expectedHeadOid: pr.head.sha });
                 core.info(`Auto-merge enabled for PR #${prNumber}`);
               } catch (error) {
                 if (error.message?.includes('already enabled')) {
@@ -204,6 +216,7 @@ jobs:
                     owner: context.repo.owner,
                     repo: context.repo.repo,
                     pull_number: prNumber,
+                    sha: pr.head.sha,
                     merge_method: 'squash'
                   });
                   core.info(`Merged PR #${prNumber}`);
