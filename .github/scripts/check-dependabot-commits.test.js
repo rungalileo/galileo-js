@@ -186,6 +186,18 @@ describe('checkDependabotCommits', () => {
     });
   });
 
+  it('disarms when the commit list cannot be read', async () => {
+    const { args } = setup();
+    args.github.paginate = async () => {
+      throw new Error('Server Error');
+    };
+    assert.deepEqual(await checkDependabotCommits(args), {
+      ok: false,
+      disarm: true,
+      reason: "could not list the PR's commits: Server Error"
+    });
+  });
+
   it('fails a PR with no commits', async () => {
     const { args } = setup({ commits: [] });
     assert.deepEqual(await checkDependabotCommits(args), {
@@ -212,6 +224,9 @@ describe('disableAutoMerge', () => {
             gets.push(params);
             const autoMerge =
               states[Math.min(gets.length - 1, states.length - 1)];
+            if (autoMerge instanceof Error) {
+              throw autoMerge;
+            }
             return {
               data: { number: 42, node_id: 'PR_node', auto_merge: autoMerge }
             };
@@ -279,7 +294,7 @@ describe('disableAutoMerge', () => {
     });
     assert.equal(await disableAutoMerge(args), true);
     assert.equal(mutations.length, 2);
-    assert.deepEqual(sleeps, [2000]);
+    assert.deepEqual(sleeps, [2000, 4000]);
     assert.match(warnings[0], /Attempt 1 .* failed: Something went wrong/);
   });
 
@@ -288,7 +303,7 @@ describe('disableAutoMerge', () => {
       states: [ARMED, null],
       errors: [new Error('Pull request auto merge is not enabled')]
     });
-    assert.equal(await disableAutoMerge(args), true);
+    assert.equal(await disableAutoMerge(args), false);
   });
 
   it('fails the job when auto-merge is still armed after every attempt', async () => {
@@ -299,13 +314,36 @@ describe('disableAutoMerge', () => {
     });
     await assert.rejects(
       disableAutoMerge(args),
-      /still armed on PR #42.*Resource not accessible/
+      /may still be armed on PR #42.*Resource not accessible/
     );
     assert.equal(mutations.length, 3);
   });
 
   it('fails the job when the mutation succeeds but auto-merge stays armed', async () => {
     const { args } = setupDisable({ states: [ARMED] });
-    await assert.rejects(disableAutoMerge(args), /still armed on PR #42/);
+    await assert.rejects(
+      disableAutoMerge(args),
+      /may still be armed on PR #42/
+    );
+  });
+
+  it('retries after a failed read of the PR', async () => {
+    const { args, mutations, warnings } = setupDisable({
+      states: [new Error('Bad gateway'), ARMED, null]
+    });
+    assert.equal(await disableAutoMerge(args), true);
+    assert.equal(mutations.length, 1);
+    assert.match(warnings[0], /Attempt 1 .* failed: Bad gateway/);
+  });
+
+  it('fails the job when the PR cannot be read at all', async () => {
+    const { args, mutations } = setupDisable({
+      states: [new Error('Bad gateway')]
+    });
+    await assert.rejects(
+      disableAutoMerge(args),
+      /may still be armed on PR #42.*Bad gateway/
+    );
+    assert.equal(mutations.length, 0);
   });
 });

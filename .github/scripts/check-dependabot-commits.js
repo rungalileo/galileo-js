@@ -38,12 +38,22 @@ async function checkDependabotCommits({ github, context, pr }) {
     };
   }
 
-  const commits = await github.paginate(github.rest.pulls.listCommits, {
-    owner: context.repo.owner,
-    repo: context.repo.repo,
-    pull_number: pr.number,
-    per_page: 100
-  });
+  let commits;
+  try {
+    commits = await github.paginate(github.rest.pulls.listCommits, {
+      owner: context.repo.owner,
+      repo: context.repo.repo,
+      pull_number: pr.number,
+      per_page: 100
+    });
+  } catch (error) {
+    // Unknown commits count as foreign ones: fail closed.
+    return {
+      ok: false,
+      disarm: true,
+      reason: `could not list the PR's commits: ${error.message}`
+    };
+  }
   if (commits.length === 0) {
     return { ok: false, disarm: true, reason: 'PR has no commits' };
   }
@@ -115,23 +125,31 @@ async function disableAutoMerge({
   pr,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 }) {
-  let lastError;
-  for (let attempt = 1; attempt <= DISABLE_ATTEMPTS; attempt++) {
-    const { data: current } = await github.rest.pulls.get({
+  const readAutoMerge = async () => {
+    const { data } = await github.rest.pulls.get({
       owner: context.repo.owner,
       repo: context.repo.repo,
       pull_number: pr.number
     });
-    if (!current.auto_merge) {
-      if (attempt > 1) {
-        core.info(`Turned off auto-merge on PR #${pr.number}.`);
-      }
-      return attempt > 1;
-    }
+    return data;
+  };
+
+  // Each attempt reads the PR and, if auto-merge is armed, turns it off. A
+  // failed read counts as a failed attempt, the same as a failed mutation.
+  let turnedOff = false;
+  let lastError;
+  for (let attempt = 1; attempt <= DISABLE_ATTEMPTS; attempt++) {
     if (attempt > 1) {
       await sleep(2000 * (attempt - 1));
     }
     try {
+      const current = await readAutoMerge();
+      if (!current.auto_merge) {
+        if (turnedOff) {
+          core.info(`Turned off auto-merge on PR #${pr.number}.`);
+        }
+        return turnedOff;
+      }
       await github.graphql(
         `mutation($pullRequestId: ID!) {
           disablePullRequestAutoMerge(input: { pullRequestId: $pullRequestId }) {
@@ -140,6 +158,7 @@ async function disableAutoMerge({
         }`,
         { pullRequestId: current.node_id }
       );
+      turnedOff = true;
     } catch (error) {
       lastError = error;
       core.warning(
@@ -148,17 +167,18 @@ async function disableAutoMerge({
     }
   }
 
-  const { data: final } = await github.rest.pulls.get({
-    owner: context.repo.owner,
-    repo: context.repo.repo,
-    pull_number: pr.number
-  });
-  if (!final.auto_merge) {
+  let stillArmed = true;
+  try {
+    stillArmed = Boolean((await readAutoMerge()).auto_merge);
+  } catch (error) {
+    lastError = error;
+  }
+  if (!stillArmed) {
     core.info(`Turned off auto-merge on PR #${pr.number}.`);
     return true;
   }
   throw new Error(
-    `Auto-merge is still armed on PR #${pr.number}, whose head failed the commit check` +
+    `Auto-merge may still be armed on PR #${pr.number}, whose head failed the commit check` +
       (lastError ? `: ${lastError.message}` : '')
   );
 }
