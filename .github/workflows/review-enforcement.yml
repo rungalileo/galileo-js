@@ -133,9 +133,12 @@ jobs:
             const commitCheck = await checkDependabotCommits({ github, context, pr });
             if (!commitCheck.ok) {
               core.info(`PR #${prNumber}: ${commitCheck.reason} - skipping auto-merge.`);
-              // An earlier run may have armed auto-merge on this PR; GitHub keeps it
-              // armed across pushes, so turn it off before leaving.
-              await checkDependabotCommits.disableAutoMerge({ github, core, pr });
+              // When the current head has a foreign commit, turn off auto-merge an
+              // earlier run armed: GitHub keeps it armed across pushes. A stale run
+              // leaves it to the run for the new head.
+              if (commitCheck.disarm) {
+                await checkDependabotCommits.disableAutoMerge({ github, context, core, pr });
+              }
               return;
             }
 

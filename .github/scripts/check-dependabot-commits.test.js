@@ -61,6 +61,7 @@ describe('checkDependabotCommits', () => {
     const { args, paginateCalls, listCommits } = setup();
     assert.deepEqual(await checkDependabotCommits(args), {
       ok: true,
+      disarm: false,
       reason: 'all 1 commits are GitHub-signed Dependabot commits'
     });
     assert.equal(paginateCalls.length, 1);
@@ -80,13 +81,26 @@ describe('checkDependabotCommits', () => {
     assert.equal((await checkDependabotCommits(args)).ok, true);
   });
 
-  it('fails a run that a person triggered, such as a re-run', async () => {
-    const { args, paginateCalls } = setup({ triggeringActor: 'some-engineer' });
+  it('fails a run that a person triggered on a clean head without disarming', async () => {
+    const { args } = setup({ triggeringActor: 'some-engineer' });
     assert.deepEqual(await checkDependabotCommits(args), {
       ok: false,
+      disarm: false,
       reason: 'CI run was triggered by some-engineer, not dependabot[bot]'
     });
-    assert.equal(paginateCalls.length, 0);
+  });
+
+  it('disarms when a person pushed a commit and triggered the run', async () => {
+    const commit = dependabotCommit();
+    commit.author = { login: 'some-engineer', type: 'User' };
+    const { args } = setup({
+      commits: [commit],
+      triggeringActor: 'some-engineer'
+    });
+    const result = await checkDependabotCommits(args);
+    assert.equal(result.ok, false);
+    assert.equal(result.disarm, true);
+    assert.match(result.reason, /author some-engineer/);
   });
 
   it('fails when triggering_actor is missing', async () => {
@@ -94,10 +108,11 @@ describe('checkDependabotCommits', () => {
     assert.equal((await checkDependabotCommits(args)).ok, false);
   });
 
-  it('fails when the PR head moved after the CI run', async () => {
+  it('fails a stale run without disarming when the PR head moved', async () => {
     const { args, paginateCalls } = setup({ prHeadSha: 'b'.repeat(40) });
     const result = await checkDependabotCommits(args);
     assert.equal(result.ok, false);
+    assert.equal(result.disarm, false);
     assert.match(result.reason, /is not the tested commit/);
     assert.equal(paginateCalls.length, 0);
   });
@@ -108,6 +123,7 @@ describe('checkDependabotCommits', () => {
     const { args } = setup({ commits: [commit] });
     const result = await checkDependabotCommits(args);
     assert.equal(result.ok, false);
+    assert.equal(result.disarm, true);
     assert.match(
       result.reason,
       /author some-engineer, committer web-flow, verified true/
@@ -165,6 +181,7 @@ describe('checkDependabotCommits', () => {
     const { args } = setup({ prCommitCount: 251 });
     assert.deepEqual(await checkDependabotCommits(args), {
       ok: false,
+      disarm: true,
       reason: "listed 1 of the PR's 251 commits"
     });
   });
@@ -173,58 +190,122 @@ describe('checkDependabotCommits', () => {
     const { args } = setup({ commits: [] });
     assert.deepEqual(await checkDependabotCommits(args), {
       ok: false,
+      disarm: true,
       reason: 'PR has no commits'
     });
   });
 });
 
 describe('disableAutoMerge', () => {
-  function setupDisable({
-    autoMerge = { merge_method: 'squash' },
-    graphqlError = null
-  } = {}) {
-    const calls = [];
+  // states: auto_merge returned by each pulls.get, in order.
+  // errors: what each graphql call throws, in order (null for success).
+  function setupDisable({ states, errors = [] }) {
+    const gets = [];
+    const mutations = [];
+    const sleeps = [];
     const logs = [];
+    const warnings = [];
     const github = {
+      rest: {
+        pulls: {
+          get: async (params) => {
+            gets.push(params);
+            const autoMerge =
+              states[Math.min(gets.length - 1, states.length - 1)];
+            return {
+              data: { number: 42, node_id: 'PR_node', auto_merge: autoMerge }
+            };
+          }
+        }
+      },
       graphql: async (query, variables) => {
-        calls.push({ query, variables });
-        if (graphqlError) {
-          throw graphqlError;
+        mutations.push({ query, variables });
+        const error = errors[mutations.length - 1];
+        if (error) {
+          throw error;
         }
         return {};
       }
     };
-    const core = { info: (message) => logs.push(message) };
-    const pr = { number: 42, node_id: 'PR_node', auto_merge: autoMerge };
-    return { args: { github, core, pr }, calls, logs };
+    const context = { repo: { owner: 'rungalileo', repo: 'example' } };
+    const core = {
+      info: (message) => logs.push(message),
+      warning: (message) => warnings.push(message)
+    };
+    // The caller's snapshot says auto-merge is off: it must not be trusted.
+    const pr = { number: 42, node_id: 'PR_node', auto_merge: null };
+    const sleep = async (ms) => {
+      sleeps.push(ms);
+    };
+    return {
+      args: { github, context, core, pr, sleep },
+      gets,
+      mutations,
+      sleeps,
+      logs,
+      warnings
+    };
   }
 
-  it('turns off auto-merge that an earlier run armed', async () => {
-    const { args, calls } = setupDisable();
+  const ARMED = { merge_method: 'squash' };
+
+  it('turns off auto-merge armed after the caller read the PR, and confirms it', async () => {
+    const { args, gets, mutations, logs } = setupDisable({
+      states: [ARMED, null]
+    });
     assert.equal(await disableAutoMerge(args), true);
-    assert.equal(calls.length, 1);
-    assert.match(calls[0].query, /disablePullRequestAutoMerge/);
-    assert.deepEqual(calls[0].variables, { pullRequestId: 'PR_node' });
+    assert.equal(mutations.length, 1);
+    assert.match(mutations[0].query, /disablePullRequestAutoMerge/);
+    assert.deepEqual(mutations[0].variables, { pullRequestId: 'PR_node' });
+    assert.deepEqual(gets[0], {
+      owner: 'rungalileo',
+      repo: 'example',
+      pull_number: 42
+    });
+    assert.equal(gets.length, 2);
+    assert.match(logs[0], /Turned off auto-merge/);
   });
 
   it('does nothing when auto-merge is not armed', async () => {
-    const { args, calls } = setupDisable({ autoMerge: null });
+    const { args, mutations } = setupDisable({ states: [null] });
     assert.equal(await disableAutoMerge(args), false);
-    assert.equal(calls.length, 0);
+    assert.equal(mutations.length, 0);
   });
 
-  it('treats auto-merge already turned off as done', async () => {
-    const { args, logs } = setupDisable({
-      graphqlError: new Error('Pull request auto merge is not enabled')
+  it('retries after a failed attempt and waits between attempts', async () => {
+    const { args, mutations, sleeps, warnings } = setupDisable({
+      states: [ARMED, ARMED, null],
+      errors: [new Error('Something went wrong')]
     });
-    assert.equal(await disableAutoMerge(args), false);
-    assert.match(logs[0], /already off/);
+    assert.equal(await disableAutoMerge(args), true);
+    assert.equal(mutations.length, 2);
+    assert.deepEqual(sleeps, [2000]);
+    assert.match(warnings[0], /Attempt 1 .* failed: Something went wrong/);
   });
 
-  it('fails the job on any other error', async () => {
+  it('treats auto-merge turned off by someone else as done', async () => {
     const { args } = setupDisable({
-      graphqlError: new Error('Resource not accessible by integration')
+      states: [ARMED, null],
+      errors: [new Error('Pull request auto merge is not enabled')]
     });
-    await assert.rejects(disableAutoMerge(args), /Resource not accessible/);
+    assert.equal(await disableAutoMerge(args), true);
+  });
+
+  it('fails the job when auto-merge is still armed after every attempt', async () => {
+    const error = new Error('Resource not accessible by integration');
+    const { args, mutations } = setupDisable({
+      states: [ARMED],
+      errors: [error, error, error]
+    });
+    await assert.rejects(
+      disableAutoMerge(args),
+      /still armed on PR #42.*Resource not accessible/
+    );
+    assert.equal(mutations.length, 3);
+  });
+
+  it('fails the job when the mutation succeeds but auto-merge stays armed', async () => {
+    const { args } = setupDisable({ states: [ARMED] });
+    await assert.rejects(disableAutoMerge(args), /still armed on PR #42/);
   });
 });
