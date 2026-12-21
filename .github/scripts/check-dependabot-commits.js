@@ -72,7 +72,10 @@ async function checkDependabotCommits({ github, context, pr }) {
     }
   }
 
-  return { ok: true, reason: `all ${commits.length} commits are GitHub-signed Dependabot commits` };
+  return {
+    ok: true,
+    reason: `all ${commits.length} commits are GitHub-signed Dependabot commits`
+  };
 }
 
 module.exports = checkDependabotCommits;

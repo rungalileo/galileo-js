@@ -42,7 +42,8 @@ function setup({
         event: 'pull_request',
         head_sha: runHeadSha,
         actor: { login: 'dependabot[bot]' },
-        triggering_actor: triggeringActor === null ? null : { login: triggeringActor }
+        triggering_actor:
+          triggeringActor === null ? null : { login: triggeringActor }
       }
     }
   };
@@ -73,7 +74,9 @@ describe('checkDependabotCommits', () => {
   });
 
   it('passes several Dependabot commits, such as after a rebase', async () => {
-    const { args } = setup({ commits: [dependabotCommit({ sha: 'a'.repeat(40) }), dependabotCommit()] });
+    const { args } = setup({
+      commits: [dependabotCommit({ sha: 'a'.repeat(40) }), dependabotCommit()]
+    });
     assert.equal((await checkDependabotCommits(args)).ok, true);
   });
 
@@ -105,7 +108,10 @@ describe('checkDependabotCommits', () => {
     const { args } = setup({ commits: [commit] });
     const result = await checkDependabotCommits(args);
     assert.equal(result.ok, false);
-    assert.match(result.reason, /author some-engineer, committer web-flow, verified true/);
+    assert.match(
+      result.reason,
+      /author some-engineer, committer web-flow, verified true/
+    );
   });
 
   it('fails a Dependabot-authored commit signed with a personal key', async () => {
@@ -138,7 +144,9 @@ describe('checkDependabotCommits', () => {
   it('fails when the head commit is not from Dependabot', async () => {
     const foreign = dependabotCommit();
     foreign.author = { login: 'some-engineer', type: 'User' };
-    const { args } = setup({ commits: [dependabotCommit({ sha: 'c'.repeat(40) }), foreign] });
+    const { args } = setup({
+      commits: [dependabotCommit({ sha: 'c'.repeat(40) }), foreign]
+    });
     const result = await checkDependabotCommits(args);
     assert.equal(result.ok, false);
     assert.match(result.reason, new RegExp(`commit ${HEAD_SHA}`));
@@ -163,6 +171,9 @@ describe('checkDependabotCommits', () => {
 
   it('fails a PR with no commits', async () => {
     const { args } = setup({ commits: [] });
-    assert.deepEqual(await checkDependabotCommits(args), { ok: false, reason: 'PR has no commits' });
+    assert.deepEqual(await checkDependabotCommits(args), {
+      ok: false,
+      reason: 'PR has no commits'
+    });
   });
 });
