@@ -78,4 +78,45 @@ async function checkDependabotCommits({ github, context, pr }) {
   };
 }
 
+/**
+ * Turns off auto-merge that an earlier run armed on a PR this run rejected.
+ * GitHub keeps auto-merge enabled across pushes by users with write access, so
+ * returning without this would let the rejected head merge once its checks pass.
+ *
+ * @param {object} options
+ * @param {object} options.github - The octokit github client
+ * @param {object} options.core - The actions core toolkit
+ * @param {object} options.pr - The pull request, as returned by pulls.get
+ * @returns {Promise<boolean>} true when auto-merge was turned off here
+ */
+async function disableAutoMerge({ github, core, pr }) {
+  if (!pr.auto_merge) {
+    return false;
+  }
+  try {
+    await github.graphql(
+      `mutation($pullRequestId: ID!) {
+        disablePullRequestAutoMerge(input: { pullRequestId: $pullRequestId }) {
+          clientMutationId
+        }
+      }`,
+      { pullRequestId: pr.node_id }
+    );
+  } catch (error) {
+    // Someone else turned it off between pulls.get and this call.
+    if (
+      /auto[- ]?merge is not enabled|not in the correct state/i.test(
+        error.message ?? ''
+      )
+    ) {
+      core.info(`Auto-merge on PR #${pr.number} was already off.`);
+      return false;
+    }
+    throw error;
+  }
+  core.info(`Turned off auto-merge on PR #${pr.number}.`);
+  return true;
+}
+
 module.exports = checkDependabotCommits;
+module.exports.disableAutoMerge = disableAutoMerge;

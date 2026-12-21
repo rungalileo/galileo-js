@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
-const { describe, it } = require('node:test');
 
 const checkDependabotCommits = require('./check-dependabot-commits.js');
+const { disableAutoMerge } = checkDependabotCommits;
 
 const HEAD_SHA = 'c67207c2f99ca8a94d8a956911846dee365d1ad1';
 
@@ -175,5 +175,56 @@ describe('checkDependabotCommits', () => {
       ok: false,
       reason: 'PR has no commits'
     });
+  });
+});
+
+describe('disableAutoMerge', () => {
+  function setupDisable({
+    autoMerge = { merge_method: 'squash' },
+    graphqlError = null
+  } = {}) {
+    const calls = [];
+    const logs = [];
+    const github = {
+      graphql: async (query, variables) => {
+        calls.push({ query, variables });
+        if (graphqlError) {
+          throw graphqlError;
+        }
+        return {};
+      }
+    };
+    const core = { info: (message) => logs.push(message) };
+    const pr = { number: 42, node_id: 'PR_node', auto_merge: autoMerge };
+    return { args: { github, core, pr }, calls, logs };
+  }
+
+  it('turns off auto-merge that an earlier run armed', async () => {
+    const { args, calls } = setupDisable();
+    assert.equal(await disableAutoMerge(args), true);
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].query, /disablePullRequestAutoMerge/);
+    assert.deepEqual(calls[0].variables, { pullRequestId: 'PR_node' });
+  });
+
+  it('does nothing when auto-merge is not armed', async () => {
+    const { args, calls } = setupDisable({ autoMerge: null });
+    assert.equal(await disableAutoMerge(args), false);
+    assert.equal(calls.length, 0);
+  });
+
+  it('treats auto-merge already turned off as done', async () => {
+    const { args, logs } = setupDisable({
+      graphqlError: new Error('Pull request auto merge is not enabled')
+    });
+    assert.equal(await disableAutoMerge(args), false);
+    assert.match(logs[0], /already off/);
+  });
+
+  it('fails the job on any other error', async () => {
+    const { args } = setupDisable({
+      graphqlError: new Error('Resource not accessible by integration')
+    });
+    await assert.rejects(disableAutoMerge(args), /Resource not accessible/);
   });
 });
