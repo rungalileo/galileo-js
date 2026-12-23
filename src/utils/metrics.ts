@@ -66,7 +66,7 @@ export class Metrics {
     userPrompt,
     nodeLevel = StepType.llm,
     cotEnabled = true,
-    modelName = 'gpt-4.1-mini',
+    modelName = 'gpt-5.4-mini',
     numJudges = 3,
     description = '',
     tags = [],
