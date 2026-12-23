@@ -269,7 +269,7 @@ describe('metrics utils', () => {
         scorerType: ScorerTypes.llm,
         description: '',
         tags: [],
-        defaults: { model_name: 'gpt-4.1-mini', num_judges: 3 },
+        defaults: { model_name: 'gpt-5.4-mini', num_judges: 3 },
         modelType: undefined,
         defaultVersionId: undefined,
         scoreableNodeTypes: ['llm'],
