@@ -156,18 +156,19 @@ jobs:
           RUN_ID="${{ steps.trigger.outputs.run_id }}"
           echo "Polling e2e run $RUN_ID for completion..."
 
-          # Poll every 60s for up to 50 minutes.
-          # e2e-testing run-ts-tests has timeout-minutes: 40, plus ~3 min for
-          # resolve-components + gate-result + queue time ≈ 43 min ceiling.
-          # 50 iterations gives comfortable headroom.
-          for i in $(seq 1 50); do
+          # Poll every 60s for up to 120 minutes: e2e-testing run-ts-tests has timeout-minutes: 75
+          # (3 attempts of the largest shard), and its ~25 matrix jobs can queue for staging runners.
+          POLL_MINUTES=120
+          i=0
+          while [ "$SECONDS" -lt $((POLL_MINUTES * 60)) ]; do
+            i=$((i + 1))
             RESULT=$(gh run view "$RUN_ID" \
               --repo rungalileo/e2e-testing \
               --json status,conclusion)
             STATUS=$(echo "$RESULT" | jq -r '.status')
             CONCLUSION=$(echo "$RESULT" | jq -r '.conclusion // empty')
 
-            echo "Attempt $i/50: status=$STATUS conclusion=$CONCLUSION"
+            echo "Attempt $i ($((SECONDS / 60))/${POLL_MINUTES} min): status=$STATUS conclusion=$CONCLUSION"
 
             if [ "$STATUS" = "completed" ]; then
               echo "result=$CONCLUSION" >> "$GITHUB_OUTPUT"
@@ -185,7 +186,7 @@ jobs:
             sleep 60
           done
 
-          echo "::error::E2E tests timed out after 50 minutes"
+          echo "::error::E2E tests timed out after ${POLL_MINUTES} minutes"
           echo "result=timed_out" >> "$GITHUB_OUTPUT"
           exit 1
 
